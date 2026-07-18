@@ -1,0 +1,136 @@
+/* 极简双人联网象棋服务器：静态文件 + WebSocket 房间对战 */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer } = require('ws');
+const Rules = require('./public/rules.js');
+
+// ---- 命令行参数：--port / --host（兼容 npm run dev -- --port 7100）----
+function argValue(name, fallback) {
+  const i = process.argv.indexOf(name);
+  return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
+}
+const PORT = Number(process.env.PORT || argValue('--port', 7100));
+const HOST = process.env.HOST || argValue('--host', '0.0.0.0');
+
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+
+const server = http.createServer((req, res) => {
+  let urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+  if (urlPath === '/') urlPath = '/index.html';
+  const file = path.normalize(path.join(PUBLIC_DIR, urlPath));
+  if (!file.startsWith(PUBLIC_DIR)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+    res.end(data);
+  });
+});
+
+// ---- 房间管理 ----
+const rooms = new Map(); // code -> room
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+function makeCode() {
+  let code;
+  do {
+    code = Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+  } while (rooms.has(code));
+  return code;
+}
+
+function newRoom() {
+  return {
+    board: Rules.initialBoard(),
+    turn: 'red',
+    over: false,
+    winner: null,
+    players: { red: null, black: null },
+    restartVotes: new Set(),
+  };
+}
+
+function send(ws, msg) {
+  if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+}
+
+function broadcast(room, msg) {
+  send(room.players.red, msg);
+  send(room.players.black, msg);
+}
+
+function stateMsg(room) {
+  return { t: 'start', board: room.board, turn: room.turn, over: room.over, winner: room.winner };
+}
+
+const wss = new WebSocketServer({ server });
+
+wss.on('connection', (ws) => {
+  let room = null;
+  let roomCode = null;
+  let myColor = null;
+
+  function joinRoom(code) {
+    const r = rooms.get(code);
+    if (!r) return send(ws, { t: 'error', msg: '房间不存在，请检查房间号' });
+    const slot = !r.players.red ? 'red' : !r.players.black ? 'black' : null;
+    if (!slot) return send(ws, { t: 'error', msg: '房间已满' });
+    room = r; roomCode = code; myColor = slot;
+    r.players[slot] = ws;
+    send(ws, { t: 'joined', room: code, color: slot });
+    if (r.players.red && r.players.black) broadcast(r, stateMsg(r));
+    else send(ws, { t: 'waiting' });
+  }
+
+  ws.on('message', (raw) => {
+    let m;
+    try { m = JSON.parse(raw); } catch { return; }
+
+    if (m.t === 'create') {
+      const code = makeCode();
+      rooms.set(code, newRoom());
+      joinRoom(code);
+    } else if (m.t === 'join') {
+      joinRoom(String(m.room || '').toUpperCase().trim());
+    } else if (m.t === 'move' && room) {
+      if (!room.players.red || !room.players.black) return send(ws, { t: 'error', msg: '对手还未加入' });
+      if (room.over) return send(ws, { t: 'error', msg: '本局已结束' });
+      if (room.turn !== myColor) return send(ws, { t: 'error', msg: '还没轮到你走' });
+      const { fr, fc, tr, tc } = m;
+      const v = Rules.validateMove(room.board, fr, fc, tr, tc, myColor);
+      if (!v.ok) return send(ws, { t: 'error', msg: v.reason });
+      const captured = Rules.applyMove(room.board, fr, fc, tr, tc);
+      room.turn = myColor === 'red' ? 'black' : 'red';
+      if (captured && captured.toUpperCase() === 'K') { room.over = true; room.winner = myColor; }
+      broadcast(room, { t: 'move', fr, fc, tr, tc, turn: room.turn, over: room.over, winner: room.winner });
+    } else if (m.t === 'restart' && room) {
+      if (!room.players.red || !room.players.black) return send(ws, { t: 'error', msg: '对手还未加入' });
+      room.restartVotes.add(myColor);
+      if (room.restartVotes.size >= 2) {
+        room.board = Rules.initialBoard();
+        room.turn = 'red';
+        room.over = false;
+        room.winner = null;
+        room.restartVotes.clear();
+        broadcast(room, { t: 'restarted' });
+        broadcast(room, stateMsg(room));
+      } else {
+        broadcast(room, { t: 'restart-vote', from: myColor });
+      }
+    }
+  });
+
+  ws.on('close', () => {
+    if (!room) return;
+    if (room.players[myColor] === ws) room.players[myColor] = null;
+    room.restartVotes.clear();
+    const peer = myColor === 'red' ? 'black' : 'red';
+    send(room.players[peer], { t: 'peer-left' });
+    if (!room.players.red && !room.players.black && roomCode) rooms.delete(roomCode);
+  });
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`象棋服务器已启动: http://localhost:${PORT}  (局域网 http://<本机IP>:${PORT})`);
+});

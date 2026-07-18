@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>双人象棋</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- 大厅 -->
+  <div id="lobby" class="lobby">
+    <h1>双人象棋</h1>
+    <p class="tip">创建一个房间，把链接发给朋友即可开始对弈</p>
+    <button id="btn-create" class="primary">创建房间</button>
+    <div class="divider">或</div>
+    <div class="join-row">
+      <input id="join-code" maxlength="4" placeholder="房间号" autocomplete="off" />
+      <button id="btn-join">加入房间</button>
+    </div>
+    <p id="lobby-error" class="error"></p>
+  </div>
+
+  <!-- 对局 -->
+  <div id="game" class="game hidden">
+    <div class="topbar">
+      <span class="room-label">房间 <b id="room-code"></b></span>
+      <button id="btn-copy">复制邀请链接</button>
+      <button id="btn-restart">重新开始</button>
+    </div>
+    <div id="status" class="status">连接中…</div>
+    <canvas id="board" width="560" height="620"></canvas>
+    <div id="overlay" class="overlay hidden">
+      <div id="overlay-text" class="overlay-text"></div>
+    </div>
+  </div>
+
+  <script src="rules.js"></script>
+  <script src="client.js"></script>
+</body>
+</html>
