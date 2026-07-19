@@ -1,6 +1,6 @@
 /* 通过公网隧道验证双人对弈 */
 const WebSocket = require('ws');
-const BASE = 'wss://flavor-sing-specified-mazda.trycloudflare.com';
+const BASE = process.env.TARGET || 'wss://flavor-sing-specified-mazda.trycloudflare.com';
 
 class Client {
   constructor(name) {
@@ -53,7 +53,25 @@ class Client {
   await A.waitType('move');
   console.log('✔ 乙走马8进7，甲实时收到');
 
-  A.close(); B.close();
+  // 五子棋远程验证
+  const D = new Client('丙');
+  await D.ready;
+  D.send({ t: 'create', game: 'gomoku' });
+  const jd = await D.waitType('joined');
+  const E = new Client('丁');
+  await E.ready;
+  E.send({ t: 'join', room: jd.room });
+  await E.waitType('joined');
+  const gs = await D.waitType('start');
+  await E.waitType('start');
+  if (gs.game !== 'gomoku' || gs.board.length !== 15) throw new Error('五子棋开局数据错误');
+  D.send({ t: 'move', tr: 7, tc: 7 });
+  await E.waitType('move');
+  E.send({ t: 'move', tr: 0, tc: 0 });
+  await D.waitType('move');
+  console.log('✔ 五子棋房间创建、加入、落子同步正常');
+
+  A.close(); B.close(); D.close(); E.close();
   console.log('\n公网隧道对弈验证全部通过');
   process.exit(0);
 })().catch((e) => { console.error('✘', e.message); process.exit(1); });

@@ -52,6 +52,41 @@ button.primary { background: #b03a2e; width: 100%; font-size: 18px; }
 }
 .error { color: #ff8a75; font-size: 14px; margin-top: 14px; min-height: 20px; }
 
+/* 选棋类卡片 */
+.game-cards { display: flex; gap: 14px; justify-content: center; }
+.game-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 26px 10px;
+  background: #4a3a29;
+  border: 2px solid #6b563d;
+  border-radius: 14px;
+  transition: transform .12s, border-color .12s;
+}
+.game-card:hover { transform: translateY(-3px); border-color: #ffd57e; filter: none; background: #57452f; }
+.game-icon {
+  font-size: 44px;
+  line-height: 1;
+  color: #b03a2e;
+  font-family: KaiTi, STKaiti, serif;
+  font-weight: bold;
+}
+.game-icon.gomoku-icon { color: #111; text-shadow: 0 0 2px #aaa; font-size: 38px; }
+.game-title { font-size: 19px; letter-spacing: 4px; }
+.back-btn {
+  margin-top: 18px;
+  background: none;
+  border: none;
+  color: #8a7a63;
+  font-size: 13px;
+  padding: 6px;
+}
+.back-btn:hover { color: #ffd57e; filter: none; }
+#chosen-game { color: #ffd57e; margin: 0 4px; }
+
 /* 对局 */
 .game { display: flex; flex-direction: column; align-items: center; padding: 12px; position: relative; }
 .topbar {

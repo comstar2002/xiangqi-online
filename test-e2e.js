@@ -81,7 +81,7 @@ async function main() {
       res.on('end', () => resolve(s));
     }).on('error', reject);
   });
-  assert(html.includes('双人象棋'), '首页可访问');
+  assert(html.includes('双人对弈'), '首页可访问');
 
   // 3. 双人对弈
   const A = new Client('A');
@@ -140,6 +140,53 @@ async function main() {
   B.close();
   await A.waitType('peer-left');
   assert(true, '对手断线收到通知');
+
+  // 4. 五子棋对弈
+  console.log('五子棋测试:');
+  const D = new Client('D');
+  await D.ready;
+  D.send({ t: 'create', game: 'gomoku' });
+  const jd = await D.waitType('joined');
+  assert(jd.color === 'red' && jd.game === 'gomoku', 'D 创建五子棋房间执黑(先手)');
+  const E = new Client('E');
+  await E.ready;
+  E.send({ t: 'join', room: jd.room });
+  const je2 = await E.waitType('joined');
+  assert(je2.game === 'gomoku', 'E 加入五子棋房间');
+  const gs = await D.waitType('start');
+  await E.waitType('start');
+  assert(gs.game === 'gomoku' && gs.board.length === 15 && gs.turn === 'red', '五子棋开局 15x15 黑先');
+
+  // 白方抢跑
+  E.send({ t: 'move', tr: 0, tc: 0 });
+  assert((await E.waitType('error')).msg.includes('轮'), '五子棋未轮到走棋被拒');
+
+  const seq = [
+    [D, 7, 3], [E, 0, 0],
+    [D, 7, 4], [E, 0, 1],
+    [D, 7, 5], [E, 0, 2],
+    [D, 7, 6],
+  ];
+  for (const [P, r, c] of seq) {
+    P.send({ t: 'move', tr: r, tc: c });
+    const mv = await D.waitType('move');
+    await E.waitType('move');
+    assert(mv.tr === r && mv.tc === c && !mv.over, `落子 (${r},${c}) 广播正确`);
+  }
+  // 落子在已有棋子的位置
+  E.send({ t: 'move', tr: 7, tc: 6 });
+  assert((await E.waitType('error')).msg.includes('已有棋子'), '重复落子被拒');
+  // 白方继续，黑方五连获胜
+  E.send({ t: 'move', tr: 0, tc: 3 });
+  await D.waitType('move'); await E.waitType('move');
+  D.send({ t: 'move', tr: 7, tc: 7 });
+  const fin = await D.waitType('move');
+  await E.waitType('move');
+  assert(fin.over && fin.winner === 'red', '黑方五连获胜判定正确');
+  // 终局后不能继续走
+  E.send({ t: 'move', tr: 1, tc: 1 });
+  assert((await E.waitType('error')).msg.includes('结束'), '终局后拒绝走棋');
+  D.close(); E.close();
 
   A.close(); C.close();
   server.kill();

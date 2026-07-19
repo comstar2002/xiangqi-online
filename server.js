@@ -1,9 +1,10 @@
-/* 极简双人联网象棋服务器：静态文件 + WebSocket 房间对战 */
+/* 极简双人联网棋类服务器：静态文件 + WebSocket 房间对战（象棋 / 五子棋） */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
-const Rules = require('./public/rules.js');
+const Xiangqi = require('./public/rules.js');
+const Gomoku = require('./public/gomoku.js');
 
 // ---- 命令行参数：--port / --host（兼容 npm run dev -- --port 7100）----
 function argValue(name, fallback) {
@@ -29,8 +30,10 @@ const server = http.createServer((req, res) => {
 });
 
 // ---- 房间管理 ----
+// 座位固定为 red（先手）/ black（后手）：象棋中 red=红方，五子棋中 red=执黑先手
 const rooms = new Map(); // code -> room
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const GAMES = new Set(['xiangqi', 'gomoku']);
 
 function makeCode() {
   let code;
@@ -40,12 +43,13 @@ function makeCode() {
   return code;
 }
 
-function newRoom() {
+function newRoom(game) {
   return {
-    board: Rules.initialBoard(),
+    game,
+    board: game === 'gomoku' ? Gomoku.initialBoard() : Xiangqi.initialBoard(),
     turn: 'red',
     over: false,
-    winner: null,
+    winner: null, // 'red' | 'black' | 'draw'
     players: { red: null, black: null },
     restartVotes: new Set(),
   };
@@ -61,7 +65,7 @@ function broadcast(room, msg) {
 }
 
 function stateMsg(room) {
-  return { t: 'start', board: room.board, turn: room.turn, over: room.over, winner: room.winner };
+  return { t: 'start', game: room.game, board: room.board, turn: room.turn, over: room.over, winner: room.winner };
 }
 
 const wss = new WebSocketServer({ server });
@@ -78,9 +82,34 @@ wss.on('connection', (ws) => {
     if (!slot) return send(ws, { t: 'error', msg: '房间已满' });
     room = r; roomCode = code; myColor = slot;
     r.players[slot] = ws;
-    send(ws, { t: 'joined', room: code, color: slot });
+    send(ws, { t: 'joined', room: code, color: slot, game: r.game });
     if (r.players.red && r.players.black) broadcast(r, stateMsg(r));
     else send(ws, { t: 'waiting' });
+  }
+
+  function handleMove(m) {
+    if (!room.players.red || !room.players.black) return send(ws, { t: 'error', msg: '对手还未加入' });
+    if (room.over) return send(ws, { t: 'error', msg: '本局已结束' });
+    if (room.turn !== myColor) return send(ws, { t: 'error', msg: '还没轮到你走' });
+
+    if (room.game === 'gomoku') {
+      const { tr, tc } = m;
+      const v = Gomoku.validateMove(room.board, tr, tc);
+      if (!v.ok) return send(ws, { t: 'error', msg: v.reason });
+      Gomoku.applyMove(room.board, tr, tc, myColor);
+      room.turn = myColor === 'red' ? 'black' : 'red';
+      if (Gomoku.checkWin(room.board, tr, tc)) { room.over = true; room.winner = myColor; }
+      else if (Gomoku.isFull(room.board)) { room.over = true; room.winner = 'draw'; }
+      broadcast(room, { t: 'move', fr: -1, fc: -1, tr, tc, turn: room.turn, over: room.over, winner: room.winner });
+    } else {
+      const { fr, fc, tr, tc } = m;
+      const v = Xiangqi.validateMove(room.board, fr, fc, tr, tc, myColor);
+      if (!v.ok) return send(ws, { t: 'error', msg: v.reason });
+      const captured = Xiangqi.applyMove(room.board, fr, fc, tr, tc);
+      room.turn = myColor === 'red' ? 'black' : 'red';
+      if (captured && captured.toUpperCase() === 'K') { room.over = true; room.winner = myColor; }
+      broadcast(room, { t: 'move', fr, fc, tr, tc, turn: room.turn, over: room.over, winner: room.winner });
+    }
   }
 
   ws.on('message', (raw) => {
@@ -88,27 +117,19 @@ wss.on('connection', (ws) => {
     try { m = JSON.parse(raw); } catch { return; }
 
     if (m.t === 'create') {
+      const game = GAMES.has(m.game) ? m.game : 'xiangqi';
       const code = makeCode();
-      rooms.set(code, newRoom());
+      rooms.set(code, newRoom(game));
       joinRoom(code);
     } else if (m.t === 'join') {
       joinRoom(String(m.room || '').toUpperCase().trim());
     } else if (m.t === 'move' && room) {
-      if (!room.players.red || !room.players.black) return send(ws, { t: 'error', msg: '对手还未加入' });
-      if (room.over) return send(ws, { t: 'error', msg: '本局已结束' });
-      if (room.turn !== myColor) return send(ws, { t: 'error', msg: '还没轮到你走' });
-      const { fr, fc, tr, tc } = m;
-      const v = Rules.validateMove(room.board, fr, fc, tr, tc, myColor);
-      if (!v.ok) return send(ws, { t: 'error', msg: v.reason });
-      const captured = Rules.applyMove(room.board, fr, fc, tr, tc);
-      room.turn = myColor === 'red' ? 'black' : 'red';
-      if (captured && captured.toUpperCase() === 'K') { room.over = true; room.winner = myColor; }
-      broadcast(room, { t: 'move', fr, fc, tr, tc, turn: room.turn, over: room.over, winner: room.winner });
+      handleMove(m);
     } else if (m.t === 'restart' && room) {
       if (!room.players.red || !room.players.black) return send(ws, { t: 'error', msg: '对手还未加入' });
       room.restartVotes.add(myColor);
       if (room.restartVotes.size >= 2) {
-        room.board = Rules.initialBoard();
+        room.board = room.game === 'gomoku' ? Gomoku.initialBoard() : Xiangqi.initialBoard();
         room.turn = 'red';
         room.over = false;
         room.winner = null;
@@ -132,5 +153,5 @@ wss.on('connection', (ws) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`象棋服务器已启动: http://localhost:${PORT}  (局域网 http://<本机IP>:${PORT})`);
+  console.log(`棋类服务器已启动: http://localhost:${PORT}（象棋/五子棋）`);
 });
