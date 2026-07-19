@@ -52,6 +52,8 @@ function newRoom(game) {
     winner: null, // 'red' | 'black' | 'draw'
     players: { red: null, black: null },
     restartVotes: new Set(),
+    undoVotes: new Set(),
+    history: [], // 走子历史，用于悔棋还原
   };
 }
 
@@ -97,6 +99,8 @@ wss.on('connection', (ws) => {
       const v = Gomoku.validateMove(room.board, tr, tc);
       if (!v.ok) return send(ws, { t: 'error', msg: v.reason });
       Gomoku.applyMove(room.board, tr, tc, myColor);
+      room.history.push({ tr, tc, color: myColor });
+      room.undoVotes.clear();
       room.turn = myColor === 'red' ? 'black' : 'red';
       if (Gomoku.checkWin(room.board, tr, tc)) { room.over = true; room.winner = myColor; }
       else if (Gomoku.isFull(room.board)) { room.over = true; room.winner = 'draw'; }
@@ -106,10 +110,31 @@ wss.on('connection', (ws) => {
       const v = Xiangqi.validateMove(room.board, fr, fc, tr, tc, myColor);
       if (!v.ok) return send(ws, { t: 'error', msg: v.reason });
       const captured = Xiangqi.applyMove(room.board, fr, fc, tr, tc);
+      room.history.push({ fr, fc, tr, tc, captured, color: myColor });
+      room.undoVotes.clear();
       room.turn = myColor === 'red' ? 'black' : 'red';
       if (captured && captured.toUpperCase() === 'K') { room.over = true; room.winner = myColor; }
       broadcast(room, { t: 'move', fr, fc, tr, tc, turn: room.turn, over: room.over, winner: room.winner });
     }
+  }
+
+  function handleUndo() {
+    if (!room.players.red || !room.players.black) return send(ws, { t: 'error', msg: '对手还未加入' });
+    if (!room.history.length) return send(ws, { t: 'error', msg: '还没有可以悔的棋' });
+    room.undoVotes.add(myColor);
+    if (room.undoVotes.size < 2) return broadcast(room, { t: 'undo-vote', from: myColor });
+    const last = room.history.pop();
+    if (room.game === 'gomoku') {
+      room.board[last.tr][last.tc] = null;
+    } else {
+      room.board[last.fr][last.fc] = room.board[last.tr][last.tc];
+      room.board[last.tr][last.tc] = last.captured || null;
+    }
+    room.turn = last.color; // 轮到被悔棋的一方重新走
+    room.over = false;
+    room.winner = null;
+    room.undoVotes.clear();
+    broadcast(room, { t: 'undo-applied', board: room.board, turn: room.turn, over: room.over, winner: room.winner });
   }
 
   ws.on('message', (raw) => {
@@ -125,6 +150,8 @@ wss.on('connection', (ws) => {
       joinRoom(String(m.room || '').toUpperCase().trim());
     } else if (m.t === 'move' && room) {
       handleMove(m);
+    } else if (m.t === 'undo' && room) {
+      handleUndo();
     } else if (m.t === 'restart' && room) {
       if (!room.players.red || !room.players.black) return send(ws, { t: 'error', msg: '对手还未加入' });
       room.restartVotes.add(myColor);
@@ -134,6 +161,8 @@ wss.on('connection', (ws) => {
         room.over = false;
         room.winner = null;
         room.restartVotes.clear();
+        room.undoVotes.clear();
+        room.history = [];
         broadcast(room, { t: 'restarted' });
         broadcast(room, stateMsg(room));
       } else {
@@ -146,6 +175,7 @@ wss.on('connection', (ws) => {
     if (!room) return;
     if (room.players[myColor] === ws) room.players[myColor] = null;
     room.restartVotes.clear();
+    room.undoVotes.clear();
     const peer = myColor === 'red' ? 'black' : 'red';
     send(room.players[peer], { t: 'peer-left' });
     if (!room.players.red && !room.players.black && roomCode) rooms.delete(roomCode);

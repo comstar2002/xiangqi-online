@@ -40,6 +40,12 @@ STAGES = {
         ("curl -s -o /dev/null -w '本机访问状态: %{http_code}\\n' http://127.0.0.1/", 30),
         ("ss -tlnp | grep -E ':(80|22)' || netstat -tlnp | grep -E ':(80|22)'", 30),
     ],
+    "update": [
+        ("cd /root/xiangqi-online && git pull", 120),
+        ("systemctl restart xiangqi && sleep 2 && systemctl is-active xiangqi", 40),
+        ("curl -s -o /dev/null -w '本机访问状态: %{http_code}\\n' http://127.0.0.1/", 30),
+        ("curl -s http://127.0.0.1/gomoku.js | head -c 60", 30),
+    ],
 }
 
 

@@ -97,6 +97,17 @@
       case 'restart-vote':
         flash(m.from === myColor ? '已发送重新开始请求，等待对方同意…' : '对方请求重新开始，点「重新开始」同意');
         break;
+      case 'undo-vote':
+        flash(m.from === myColor ? '已发送悔棋请求，等待对方同意…' : '对方请求悔棋，点「悔棋」同意');
+        break;
+      case 'undo-applied':
+        board = m.board; turn = m.turn; over = m.over;
+        selected = null; targets = []; lastMove = null;
+        $('overlay').classList.add('hidden');
+        updateStatus();
+        render();
+        flash('已悔棋，轮到' + colorName(m.turn));
+        break;
       case 'restarted':
         $('overlay').classList.add('hidden');
         break;
@@ -371,6 +382,10 @@
     navigator.clipboard.writeText(link).then(() => flash('邀请链接已复制，发给朋友即可'));
   };
   $('btn-restart').onclick = () => send({ t: 'restart' });
+  $('btn-undo').onclick = () => {
+    if (!started) { flash('对手还未加入'); return; }
+    send({ t: 'undo' });
+  };
 
   connect();
 })();

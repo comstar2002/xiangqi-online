@@ -188,6 +188,45 @@ async function main() {
   assert((await E.waitType('error')).msg.includes('结束'), '终局后拒绝走棋');
   D.close(); E.close();
 
+  // 5. 悔棋（象棋）
+  console.log('悔棋测试:');
+  const F = new Client('F'); await F.ready;
+  F.send({ t: 'create' });
+  const jf = await F.waitType('joined');
+  const G = new Client('G'); await G.ready;
+  G.send({ t: 'join', room: jf.room });
+  await G.waitType('joined');
+  await F.waitType('start'); await G.waitType('start');
+  F.send({ t: 'undo' });
+  assert((await F.waitType('error')).msg.includes('还没有'), '无棋可悔提示');
+  F.send({ t: 'move', fr: 7, fc: 1, tr: 7, tc: 4 }); // 炮二平五
+  await F.waitType('move'); await G.waitType('move');
+  F.send({ t: 'undo' });
+  const uv = await G.waitType('undo-vote');
+  assert(uv.from === 'red', '对方收到悔棋请求');
+  G.send({ t: 'undo' }); // 对方同意
+  const ua = await F.waitType('undo-applied');
+  await G.waitType('undo-applied');
+  assert(ua.turn === 'red' && ua.board[7][1] === 'C' && !ua.board[7][4], '象棋悔棋还原棋盘、轮回落子方');
+  F.close(); G.close();
+
+  // 6. 悔棋（五子棋）
+  const H = new Client('H'); await H.ready;
+  H.send({ t: 'create', game: 'gomoku' });
+  const jh = await H.waitType('joined');
+  const I = new Client('I'); await I.ready;
+  I.send({ t: 'join', room: jh.room });
+  await I.waitType('joined');
+  await H.waitType('start'); await I.waitType('start');
+  H.send({ t: 'move', tr: 7, tc: 7 });
+  await H.waitType('move'); await I.waitType('move');
+  H.send({ t: 'undo' });
+  await I.waitType('undo-vote');
+  I.send({ t: 'undo' });
+  const gu = await H.waitType('undo-applied');
+  assert(gu.turn === 'red' && !gu.board[7][7], '五子棋悔棋还原棋盘');
+  H.close(); I.close();
+
   A.close(); C.close();
   server.kill();
   console.log(`\n共 ${passed} 项断言${process.exitCode ? '，存在失败' : '，全部通过'}`);
